@@ -1,1 +1,67 @@
 
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  ios-ipa:
+    # unsigned .ipa - sign and install it with Sideloadly / AltStore / your own Apple ID
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate the Xcode project
+        run: brew install xcodegen && cd ios && xcodegen generate
+
+      - name: Build (no code signing)
+        working-directory: ios
+        run: |
+          xcodebuild -project LunyxBridge.xcodeproj -scheme LunyxBridge \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package .ipa
+        working-directory: ios
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/LunyxBridge.app Payload/
+          zip -qry LunyxBridge.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LunyxBridge-ipa
+          path: ios/LunyxBridge.ipa
+
+  ps4-pkg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          # the toolchain's .NET packer needs OpenSSL 1.1
+          curl -fsSLO http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
+          sudo dpkg -i libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
+
+      - name: Get the OpenOrbis toolchain
+        run: |
+          curl -fsSL -o tc.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          tar xzf tc.tar.gz
+          echo "OO_PS4_TOOLCHAIN=$PWD/OpenOrbis/PS4Toolchain" >> "$GITHUB_ENV"
+
+      - name: Test the protocol code against the mock iPhone
+        run: make -C tests test
+
+      - name: Build the PKG
+        run: make -C ps4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LunyxBridge-pkg
+          path: ps4/*.pkg
